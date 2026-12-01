@@ -49,5 +49,11 @@ namespace F9SDMS.Data
 
         /// <summary>Happened during an overtime session.</summary>
         public bool IsOvertime { get; set; }
+
+        /// <summary>
+        /// Rebuilt afterwards for a day before status history existed (from clock-in times and
+        /// project hours), so other statuses show as "Not recorded".
+        /// </summary>
+        public bool IsRebuilt { get; set; }
     }
 }

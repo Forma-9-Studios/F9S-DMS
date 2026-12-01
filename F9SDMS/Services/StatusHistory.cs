@@ -8,7 +8,7 @@ namespace F9SDMS.Services
     {
         /// <summary>A stretch of one status, cut to the period asked for. <see cref="Ongoing"/>: still going now.</summary>
         public sealed record Segment(string EmployeeId, string Key, string Label, string? Detail,
-            DateTime Start, DateTime End, bool Ongoing, bool IsAutomatic, bool IsOvertime)
+            DateTime Start, DateTime End, bool Ongoing, bool IsAutomatic, bool IsOvertime, bool IsRebuilt = false)
         {
             public TimeSpan Length => End - Start;
         }
@@ -17,7 +17,7 @@ namespace F9SDMS.Services
         public sealed record Person(string Id, string Name, string Initials, string? PhotoUrl, string? ManagerId, bool IsManager, bool IsActive);
 
         /// <summary>Colour group of a status (the CSS class is sh-{key}), in legend order.</summary>
-        public static readonly string[] KeyOrder = { "work", "check", "assist", "meet", "email", "timesheet", "it", "avail", "break", "idle", "lunch", "other" };
+        public static readonly string[] KeyOrder = { "work", "check", "assist", "meet", "email", "timesheet", "it", "avail", "break", "idle", "lunch", "other", "none" };
 
         public static string KeyFor(string kind, string status) => kind switch
         {
@@ -34,6 +34,7 @@ namespace F9SDMS.Services
                 "IT Maintenance" => "it",
                 "Idle" => "idle",
                 "Available" => "avail",
+                StatusBackfill.NotRecorded => "none",
                 _ => "other"
             }
         };
@@ -56,7 +57,7 @@ namespace F9SDMS.Services
                 if (end > to) end = to;
                 if (end <= start) continue;
                 result.Add(new Segment(e.EmployeeId, KeyFor(e.Kind, e.Status), e.Status, e.Detail, start, end,
-                    e.EndedAt is null && end >= now.AddSeconds(-1), e.IsAutomatic, e.IsOvertime));
+                    e.EndedAt is null && end >= now.AddSeconds(-1), e.IsAutomatic, e.IsOvertime, e.IsRebuilt));
             }
             return result;
         }

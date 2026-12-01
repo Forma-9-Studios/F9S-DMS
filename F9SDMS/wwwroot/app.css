@@ -2695,6 +2695,7 @@ textarea.rq-input { resize: vertical; }
 .sh-idle { background: #8b98a3; }
 .sh-lunch { background: #c98a3a; }
 .sh-other { background: #b9c4ca; }
+.sh-none { background: #d5dde1; }
 .sh-idle-text { color: #a0701a; font-weight: 600; }
 
 .sh-bar-wrap { min-width: 0; }
@@ -2802,6 +2803,7 @@ textarea.rq-input { resize: vertical; }
 .dark-mode .sh-idle { background: #7d8b97; }
 .dark-mode .sh-lunch { background: #d9a35b; }
 .dark-mode .sh-other { background: #5a6b78; }
+.dark-mode .sh-none { background: #3a4a59; }
 .dark-mode .sh-idle-text { color: #f0c96a; }
 .dark-mode .sh-bar { background: repeating-linear-gradient(135deg, #132131 0 6px, #16283a 6px 12px); }
 .dark-mode .sh-seg { border-right-color: #0a1420; }
@@ -2841,3 +2843,10 @@ textarea.rq-input { resize: vertical; }
     .my-day-open:hover { border-color: #098993; }
 .dark-mode .my-day-open { border-color: #2c4356; color: #5fd3da; }
     .dark-mode .my-day-open:hover { border-color: #14a3ad; }
+
+/* Status history: days rebuilt from clock-in and project records */
+.sh-rebuilt-tag { display: inline-block; margin-top: 3px; padding: 1px 7px; border-radius: 999px; background: #eef2f4; color: #5f6f7a; font-size: 10.5px; font-weight: 700; }
+.sh-rebuilt-note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 16px; margin-bottom: 16px; border-radius: 10px; background: #f3f6f7; border: 1px solid #e2e8eb; font-size: 13px; line-height: 1.5; color: #3d4f5c; }
+.sh-day-name { display: flex; flex-direction: column; align-items: flex-start; }
+.dark-mode .sh-rebuilt-tag { background: rgba(139,152,163,0.14); color: #9fb3c1; }
+.dark-mode .sh-rebuilt-note { background: rgba(139,152,163,0.10); border-color: #2c4356; color: #c6d3dc; }

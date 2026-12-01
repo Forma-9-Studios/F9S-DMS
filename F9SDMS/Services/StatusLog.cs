@@ -197,6 +197,20 @@ namespace F9SDMS.Services
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
+            // Once at startup: rebuild history for days before status history existed.
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                var clock = scope.ServiceProvider.GetRequiredService<IAppClock>();
+                var added = await StatusBackfill.RunAsync(db, clock.Now, stoppingToken);
+                if (added > 0) _logger.LogInformation("Rebuilt {Count} past status history entries.", added);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Rebuilding past status history failed.");
+            }
+
             while (!stoppingToken.IsCancellationRequested)
             {
                 try

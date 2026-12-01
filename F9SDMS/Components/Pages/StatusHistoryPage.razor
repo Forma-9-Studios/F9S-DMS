@@ -175,6 +175,13 @@
                     }
                     else
                     {
+                    if (segments.Any(x => x.IsRebuilt))
+                    {
+                        <div class="sh-rebuilt-note" role="note">
+                            <span aria-hidden="true">ⓘ</span>
+                            <span><strong>Some days here are rebuilt</strong> from clock-in times and project hours, because they're from before status history started. Project work, Checking, Assist and lunch are exact. Other statuses (Break, Meeting, Email…) weren't saved back then, so that time shows as <strong>Not recorded</strong>.</span>
+                        </div>
+                    }
                     var window = SharedWindow(days);
                     <section class="rq-card sh-days">
                         <div class="sh-day-row sh-day-head">
@@ -191,7 +198,13 @@
                             var clocked = d.Segments.Where(s => s.Key != "lunch").Aggregate(TimeSpan.Zero, (sum, s) => sum + s.Length);
                             var open = openDays.Contains(d.Date);
                             <div class="sh-day-row @(open ? "open" : "") @(d.Segments.Count == 0 ? "empty" : "clickable")" role="button" tabindex="@(d.Segments.Count == 0 ? "-1" : "0")" aria-expanded="@(open ? "true" : "false")" @onclick="() => ToggleDay(d)" @onkeydown="e => DayKey(e, d)">
-                                <strong>@d.Date.ToString("ddd, MMM d")</strong>
+                                <span class="sh-day-name">
+                                    <strong>@d.Date.ToString("ddd, MMM d")</strong>
+                                    @if (d.Segments.Any(x => x.IsRebuilt))
+                                    {
+                                        <span class="sh-rebuilt-tag" title="Rebuilt from clock-in times and project hours">Rebuilt</span>
+                                    }
+                                </span>
                                 @if (d.Segments.Count == 0)
                                 {
                                     <span class="rq-muted rq-small">@(d.Date > Clock.Now.Date ? "" : "Nothing recorded")</span>

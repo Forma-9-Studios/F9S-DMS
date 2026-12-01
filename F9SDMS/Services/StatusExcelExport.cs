@@ -10,7 +10,7 @@ namespace F9SDMS.Services
             using var wb = new XLWorkbook();
 
             var log = wb.Worksheets.Add("Statuses");
-            string[] headers = { "Name", "Date", "Start", "End", "Minutes", "Status", "Details", "Set automatically", "Overtime" };
+            string[] headers = { "Name", "Date", "Start", "End", "Minutes", "Status", "Details", "Set automatically", "Overtime", "Rebuilt" };
             for (var i = 0; i < headers.Length; i++) log.Cell(1, i + 1).Value = headers[i];
             log.Row(1).Style.Font.Bold = true;
 
@@ -29,6 +29,7 @@ namespace F9SDMS.Services
                 log.Cell(row, 7).Value = s.Detail ?? "";
                 log.Cell(row, 8).Value = s.IsAutomatic ? "Yes" : "";
                 log.Cell(row, 9).Value = s.IsOvertime ? "Yes" : "";
+                log.Cell(row, 10).Value = s.IsRebuilt ? "Yes" : "";
                 row++;
             }
             if (row > 2) log.Range(1, 1, row - 1, headers.Length).SetAutoFilter();

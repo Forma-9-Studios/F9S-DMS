@@ -793,6 +793,9 @@ namespace F9SDMS.Migrations
                     b.Property<bool>("IsOvertime")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("IsRebuilt")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasMaxLength(20)
