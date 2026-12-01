@@ -1,0 +1,63 @@
+﻿@using F9SDMS.Services
+@using System.Globalization
+
+@* A day's statuses as one coloured bar (or, with TicksOnly, just the hour labels for a column header). *@
+
+<div class="sh-bar-wrap @Class">
+    @if (!TicksOnly)
+    {
+        <div class="sh-bar" role="img" aria-label="@AriaLabel">
+            @foreach (var s in Segments)
+            {
+                var from = s.Start < WindowStart ? WindowStart : s.Start;
+                var to = s.End > WindowEnd ? WindowEnd : s.End;
+                if (to <= from) continue;
+                <span class="sh-seg sh-@s.Key" style="left: @Pct(from)%; width: @Width(from, to)%"
+                      title="@($"{s.Label}{(string.IsNullOrEmpty(s.Detail) ? "" : " · " + s.Detail)}\n{s.Start:h:mm tt} – {(s.Ongoing ? "now" : s.End.ToString("h:mm tt"))} ({StatusHistory.Format(s.Length)})")"></span>
+            }
+            @if (Now is DateTime now && now > WindowStart && now < WindowEnd)
+            {
+                <span class="sh-now" style="left: @Pct(now)%"></span>
+            }
+        </div>
+    }
+    @if (ShowTicks || TicksOnly)
+    {
+        <div class="sh-ticks" aria-hidden="true">
+            @for (var t = WindowStart.Minute == 0 ? WindowStart : WindowStart.Date.AddHours(WindowStart.Hour + 1); t <= WindowEnd; t = t.AddHours(1))
+            {
+                var first = t == WindowStart;
+                var last = t.AddHours(1) > WindowEnd;
+                <span class="@(first ? "first" : last ? "last" : "")" style="left: @Pct(t)%">@HourLabel(t, first || last || t.Hour == 12)</span>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<StatusHistory.Segment> Segments { get; set; } = Array.Empty<StatusHistory.Segment>();
+    [Parameter] public DateTime WindowStart { get; set; }
+    [Parameter] public DateTime WindowEnd { get; set; }
+
+    /// <summary>Draws a white line at this time (today only).</summary>
+    [Parameter] public DateTime? Now { get; set; }
+
+    [Parameter] public bool ShowTicks { get; set; }
+    [Parameter] public bool TicksOnly { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public string AriaLabel { get; set; } = "Statuses";
+
+    private double Total => Math.Max(1, (WindowEnd - WindowStart).TotalMinutes);
+
+    private string Pct(DateTime t) =>
+        Math.Clamp((t - WindowStart).TotalMinutes / Total * 100, 0, 100).ToString("0.###", CultureInfo.InvariantCulture);
+
+    private string Width(DateTime from, DateTime to) =>
+        Math.Clamp((to - from).TotalMinutes / Total * 100, 0, 100).ToString("0.###", CultureInfo.InvariantCulture);
+
+    private static string HourLabel(DateTime t, bool withSuffix)
+    {
+        var h = t.Hour % 12 == 0 ? 12 : t.Hour % 12;
+        return withSuffix ? $"{h}{(t.Hour < 12 ? "am" : "pm")}" : h.ToString();
+    }
+}

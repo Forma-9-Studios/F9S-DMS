@@ -1,0 +1,691 @@
+﻿@page "/status-history"
+@layout EmptyLayout
+@rendermode InteractiveServer
+@attribute [Authorize]
+@implements IDisposable
+@using F9SDMS.Data
+@using F9SDMS.Services
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+@inject IAppClock Clock
+@inject IJSRuntime JS
+@inject ILogger<StatusHistoryPage> Logger
+
+<PageTitle>Status history – F9SDMS</PageTitle>
+
+<AppShell Active="history" Title="Status history"
+          Subtitle="@(view == "team" ? (isAdmin ? "A team side by side for one day." : "Your team side by side for one day.") : view == "all" ? "Everyone's statuses for the period, one row each." : canSeeOthers ? "Every status change, kept for good. Pick a person and a period." : "Your statuses through the day, kept for good.")">
+    <HeaderActions>
+        @if (canSeeOthers)
+        {
+            <div class="rq-tabs" role="tablist" aria-label="View">
+                <button type="button" role="tab" aria-selected="@(view == "one" ? "true" : "false")" class="rq-tab @(view == "one" ? "active" : "")" @onclick="@(() => SetView("one"))">One person</button>
+                <button type="button" role="tab" aria-selected="@(view == "team" ? "true" : "false")" class="rq-tab @(view == "team" ? "active" : "")" @onclick="@(() => SetView("team"))">@(isAdmin ? "Teams" : "My team")</button>
+                <button type="button" role="tab" aria-selected="@(view == "all" ? "true" : "false")" class="rq-tab @(view == "all" ? "active" : "")" @onclick="@(() => SetView("all"))">All employees</button>
+            </div>
+        }
+        <button type="button" class="sh-export" @onclick="ExportExcel" disabled="@(exporting || loading)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+            @(exporting ? "Preparing…" : "Export to Excel")
+        </button>
+    </HeaderActions>
+    <ChildContent>
+        @if (error is not null)
+        {
+            <div class="rq-message error" role="alert">@error</div>
+        }
+
+        @if (view != "team")
+        {
+            <div class="sh-toolbar">
+                @if (people.Count > 1 && !IsAll)
+                {
+                    <label class="sh-field">
+                        <span class="sh-visually-hidden">Person</span>
+                        <select class="rq-input sh-select" value="@personId" @onchange="PickPerson">
+                            @foreach (var p in people)
+                            {
+                                <option value="@p.Id">@(p.Id == viewerId ? $"{p.Name} (you)" : p.IsActive ? p.Name : $"{p.Name} (former)")</option>
+                            }
+                        </select>
+                    </label>
+                }
+                <div class="sh-ranges" role="tablist" aria-label="Period">
+                    @foreach (var (key, label) in Ranges)
+                    {
+                        <button type="button" role="tab" aria-selected="@(range == key ? "true" : "false")" class="sh-range @(range == key ? "active" : "")" @onclick="@(() => SetRange(key))">@label</button>
+                    }
+                </div>
+                @if (range == "custom")
+                {
+                    <span class="sh-custom">
+                        <input type="date" class="rq-input" aria-label="From" value="@customFrom.ToString("yyyy-MM-dd")" @onchange="SetCustomFrom" />
+                        <span class="rq-muted">to</span>
+                        <input type="date" class="rq-input" aria-label="To" value="@customTo.ToString("yyyy-MM-dd")" @onchange="SetCustomTo" />
+                    </span>
+                }
+                else
+                {
+                    <span class="rq-muted sh-period">@Period().Label</span>
+                }
+            </div>
+
+            @if (loading)
+            {
+                <div class="rq-muted">Loading…</div>
+            }
+            else
+            {
+                var totals = StatusHistory.Totals(segments);
+                var all = totals.Aggregate(TimeSpan.Zero, (sum, t) => sum + t.Total);
+                var days = Days();
+                var weekdays = days.Count(d => d.Date.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday));
+                var worked = days.Count(d => d.Segments.Count > 0);
+
+                <div class="rq-tiles sh-tiles">
+                    @if (IsAll)
+                    {
+                        <div class="rq-tile">
+                            <div class="rq-tile-label">People with time</div>
+                            <div class="rq-tile-value">@segments.Select(s => s.EmployeeId).Distinct().Count() <span class="rq-tile-unit">of @people.Count(p => p.IsActive)</span></div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="rq-tile">
+                            <div class="rq-tile-label">Days clocked in</div>
+                            <div class="rq-tile-value">@worked <span class="rq-tile-unit">of @weekdays</span></div>
+                        </div>
+                    }
+                    <div class="rq-tile">
+                        <div class="rq-tile-label">Project work</div>
+                        <div class="rq-tile-value">@StatusHistory.Format(Sum(totals, "work", "check", "assist"))</div>
+                        <div class="rq-tile-sub">incl. Checking and Assist</div>
+                    </div>
+                    <div class="rq-tile">
+                        <div class="rq-tile-label">Meetings</div>
+                        <div class="rq-tile-value">@StatusHistory.Format(Sum(totals, "meet"))</div>
+                    </div>
+                    <div class="rq-tile">
+                        <div class="rq-tile-label">Idle</div>
+                        <div class="rq-tile-value @(Sum(totals, "idle") > TimeSpan.Zero ? "pending" : "")">@StatusHistory.Format(Sum(totals, "idle"))</div>
+                    </div>
+                </div>
+
+                @if (segments.Count == 0)
+                {
+                    <section class="rq-card">
+                        <div class="rq-empty">No statuses recorded for this period. Status history starts from the day it was added to F9SDMS.</div>
+                    </section>
+                }
+                else
+                {
+                    <section class="rq-card">
+                        <h2 class="sh-card-label">Where the time went</h2>
+                        <div class="sh-share" role="img" aria-label="Share of time per status">
+                            @foreach (var t in totals)
+                            {
+                                <span class="sh-@t.Key" style="flex-grow: @(((int)Math.Max(1, t.Total.TotalMinutes)).ToString())" title="@($"{t.Label}: {StatusHistory.Format(t.Total)}")"></span>
+                            }
+                        </div>
+                        <StatusLegend Totals="totals" />
+                        <div class="rq-muted rq-small sh-total-line">Total recorded: @StatusHistory.Format(all)</div>
+                    </section>
+
+                    if (IsAll)
+                    {
+                        var personRows = PersonRows();
+                        <section class="rq-card sh-days sh-people">
+                            <div class="sh-day-row sh-day-head">
+                                <span>Person</span>
+                                <span>Where their time went</span>
+                                <span>Clocked</span>
+                                <span>Idle</span>
+                            </div>
+                            @foreach (var row in Pager.Slice(personRows, allPage, 10))
+                            {
+                                <div class="sh-day-row clickable" role="button" tabindex="0" title="@($"Open {row.Person.Name}'s history")" @onclick="() => PickPersonId(row.Person.Id)" @onkeydown="e => PersonRowKey(e, row.Person.Id)">
+                                    <span class="sh-person">
+                                        @if (row.Person.PhotoUrl is not null) { <img class="rq-avatar avatar-photo" src="@row.Person.PhotoUrl" alt="" /> } else { <span class="rq-avatar">@row.Person.Initials</span> }
+                                        <strong>@row.Person.Name</strong>
+                                    </span>
+                                    @if (row.Totals.Count == 0)
+                                    {
+                                        <span class="rq-muted rq-small">Nothing recorded</span>
+                                    }
+                                    else
+                                    {
+                                        <div class="sh-share sh-share-row" role="img" aria-label="@($"{row.Person.Name}'s time per status")">
+                                            @foreach (var t in row.Totals)
+                                            {
+                                                <span class="sh-@t.Key" style="flex-grow: @(((int)Math.Max(1, t.Total.TotalMinutes)).ToString())" title="@($"{t.Label}: {StatusHistory.Format(t.Total)}")"></span>
+                                            }
+                                        </div>
+                                    }
+                                    <span>@(row.Totals.Count == 0 ? "" : StatusHistory.Format(row.Clocked))</span>
+                                    <span class="@(row.Idle > TimeSpan.Zero ? "sh-idle-text" : "rq-muted")">@(row.Totals.Count == 0 ? "" : StatusHistory.Format(row.Idle))</span>
+                                </div>
+                            }
+                            <Pager Total="personRows.Count" PageSize="10" @bind-Page="allPage" Label="People pages" Class="pg-padded" />
+                        </section>
+                    }
+                    else
+                    {
+                    var window = SharedWindow(days);
+                    <section class="rq-card sh-days">
+                        <div class="sh-day-row sh-day-head">
+                            <span>Day</span>
+                            <StatusBar TicksOnly="true" WindowStart="window.Start" WindowEnd="window.End" />
+                            <span>Clocked</span>
+                            <span>Idle</span>
+                        </div>
+                        @foreach (var d in days)
+                        {
+                            var dayStart = d.Date + (window.Start - window.Start.Date);
+                            var dayEnd = d.Date + (window.End - window.Start.Date);
+                            var idle = d.Segments.Where(s => s.Key == "idle").Aggregate(TimeSpan.Zero, (sum, s) => sum + s.Length);
+                            var clocked = d.Segments.Where(s => s.Key != "lunch").Aggregate(TimeSpan.Zero, (sum, s) => sum + s.Length);
+                            var open = openDays.Contains(d.Date);
+                            <div class="sh-day-row @(open ? "open" : "") @(d.Segments.Count == 0 ? "empty" : "clickable")" role="button" tabindex="@(d.Segments.Count == 0 ? "-1" : "0")" aria-expanded="@(open ? "true" : "false")" @onclick="() => ToggleDay(d)" @onkeydown="e => DayKey(e, d)">
+                                <strong>@d.Date.ToString("ddd, MMM d")</strong>
+                                @if (d.Segments.Count == 0)
+                                {
+                                    <span class="rq-muted rq-small">@(d.Date > Clock.Now.Date ? "" : "Nothing recorded")</span>
+                                }
+                                else
+                                {
+                                    <StatusBar Segments="d.Segments" WindowStart="dayStart" WindowEnd="dayEnd" Now="@(d.Date == Clock.Now.Date ? (DateTime?)Clock.Now : null)" AriaLabel="@($"Statuses on {d.Date:dddd, MMMM d}")" />
+                                }
+                                <span>@(d.Segments.Count == 0 ? "" : StatusHistory.Format(clocked))</span>
+                                <span class="@(idle > TimeSpan.Zero ? "sh-idle-text" : "rq-muted")">@(d.Segments.Count == 0 ? "" : StatusHistory.Format(idle))</span>
+                            </div>
+                            @if (open)
+                            {
+                                <div class="sh-day-detail">
+                                    @foreach (var s in d.Segments)
+                                    {
+                                        <span class="sh-detail-item">
+                                            <span class="rq-muted">@s.Start.ToString("h:mm tt") – @(s.Ongoing ? "now" : s.End.ToString("h:mm tt"))</span>
+                                            <span class="sh-chip"><i class="sh-swatch sh-@s.Key"></i>@s.Label</span>
+                                            @if (!string.IsNullOrEmpty(s.Detail))
+                                            {
+                                                <span class="rq-muted">@s.Detail</span>
+                                            }
+                                            @if (s.IsAutomatic)
+                                            {
+                                                <span class="rq-muted">(automatic)</span>
+                                            }
+                                            @if (s.IsOvertime)
+                                            {
+                                                <span class="sh-ot">Overtime</span>
+                                            }
+                                        </span>
+                                    }
+                                </div>
+                            }
+                        }
+                    </section>
+                    }
+                }
+            }
+        }
+        else
+        {
+            <div class="sh-toolbar">
+                @if (teams.Count > 1)
+                {
+                    <div class="rq-tabs" role="tablist" aria-label="Who to show">
+                        @foreach (var t in teams)
+                        {
+                            var key = t.Key;
+                            <button type="button" role="tab" aria-selected="@(teamKey == key ? "true" : "false")" class="rq-tab @(teamKey == key ? "active" : "")" @onclick="() => PickTeamKey(key)">@t.Label</button>
+                        }
+                    </div>
+                }
+                <span class="sh-daynav">
+                    <button type="button" class="rq-tab" aria-label="Previous day" @onclick="() => MoveTeamDate(-1)">‹</button>
+                    <input type="date" class="rq-input" aria-label="Day" value="@teamDate.ToString("yyyy-MM-dd")" @onchange="SetTeamDate" />
+                    <button type="button" class="rq-tab" aria-label="Next day" @onclick="() => MoveTeamDate(1)" disabled="@(teamDate >= Clock.Now.Date)">›</button>
+                    @if (teamDate != Clock.Now.Date)
+                    {
+                        <button type="button" class="rq-tab" @onclick="() => SetTeamDay(Clock.Now.Date)">Today</button>
+                    }
+                </span>
+                <span class="rq-muted sh-period">@teamDate.ToString("dddd, MMMM d")</span>
+            </div>
+
+            @if (loading)
+            {
+                <div class="rq-muted">Loading…</div>
+            }
+            else
+            {
+                var members = TeamMembers();
+                var window = StatusHistory.DayWindow(teamDate, teamSegments);
+                <section class="rq-card sh-days sh-team">
+                    <div class="sh-day-row sh-day-head">
+                        <span>Person</span>
+                        <StatusBar TicksOnly="true" WindowStart="window.Start" WindowEnd="window.End" />
+                        <span>@(teamDate == Clock.Now.Date ? "Now" : "Clocked")</span>
+                    </div>
+                    @foreach (var p in members)
+                    {
+                        var mine = teamSegments.Where(s => s.EmployeeId == p.Id).ToList();
+                        var last = mine.LastOrDefault();
+                        var clocked = mine.Where(s => s.Key != "lunch").Aggregate(TimeSpan.Zero, (sum, s) => sum + s.Length);
+                        <div class="sh-day-row clickable" role="button" tabindex="0" @onclick="() => OpenPerson(p.Id)" @onkeydown="e => PersonKey(e, p.Id)" title="@($"Open {p.Name}'s history")">
+                            <span class="sh-person">
+                                @if (p.PhotoUrl is not null) { <img class="rq-avatar avatar-photo" src="@p.PhotoUrl" alt="" /> } else { <span class="rq-avatar">@p.Initials</span> }
+                                <strong>@p.Name</strong>
+                            </span>
+                            @if (mine.Count == 0)
+                            {
+                                <span class="rq-muted rq-small">Not clocked in</span>
+                            }
+                            else
+                            {
+                                <StatusBar Segments="mine" WindowStart="window.Start" WindowEnd="window.End" Now="@(teamDate == Clock.Now.Date ? (DateTime?)Clock.Now : null)" AriaLabel="@($"{p.Name}'s statuses")" />
+                            }
+                            <span>
+                                @if (teamDate == Clock.Now.Date)
+                                {
+                                    if (last is not null && last.Ongoing)
+                                    {
+                                        <span class="sh-chip"><i class="sh-swatch sh-@last.Key"></i>@last.Label</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="rq-muted rq-small">@(mine.Count == 0 ? "" : "Clocked out")</span>
+                                    }
+                                }
+                                else
+                                {
+                                    <span>@(mine.Count == 0 ? "" : StatusHistory.Format(clocked))</span>
+                                }
+                            </span>
+                        </div>
+                    }
+                    @if (members.Count == 0)
+                    {
+                        <div class="rq-empty">No one in this team yet.</div>
+                    }
+                </section>
+                <StatusLegend Totals="StatusHistory.Totals(teamSegments)" ShowTotals="false" />
+                <div class="rq-muted rq-small">Hover a block to see the status and times. Click a person to open their history.@(teamDate == Clock.Now.Date ? " The white line is now." : "")</div>
+            }
+        }
+    </ChildContent>
+</AppShell>
+
+@code {
+    [SupplyParameterFromQuery(Name = "person")] public string? PersonQuery { get; set; }
+
+    private static readonly (string Key, string Label)[] Ranges =
+    {
+        ("today", "Today"), ("thisweek", "This week"), ("lastweek", "Last week"),
+        ("thismonth", "This month"), ("lastmonth", "Last month"), ("custom", "Custom")
+    };
+
+    private sealed record Day(DateTime Date, List<StatusHistory.Segment> Segments);
+    private sealed record PersonRow(StatusHistory.Person Person, List<(string Key, string Label, TimeSpan Total)> Totals, TimeSpan Clocked, TimeSpan Idle);
+
+    /// <summary>"All employees": the chosen period for everyone, one row each, people with time first.</summary>
+    private bool IsAll => view == "all";
+    private int allPage = 1;
+
+    private List<PersonRow> PersonRows() => people
+        .Where(p => p.IsActive || segments.Any(s => s.EmployeeId == p.Id))
+        .Select(p =>
+        {
+            var totals = StatusHistory.Totals(segments.Where(s => s.EmployeeId == p.Id));
+            var clocked = totals.Where(t => t.Key != "lunch").Aggregate(TimeSpan.Zero, (sum, t) => sum + t.Total);
+            return new PersonRow(p, totals, clocked, Sum(totals, "idle"));
+        })
+        .OrderByDescending(r => r.Clocked > TimeSpan.Zero)
+        .ThenBy(r => r.Person.Name)
+        .ToList();
+    private sealed record TeamOption(string Key, string Label);
+
+    private string? viewerId;
+    private bool isAdmin;
+    private bool isManager;
+    private bool canSeeOthers;
+    private List<StatusHistory.Person> people = new();
+    private string? personId;
+    private string view = "one";
+    private string range = "thisweek";
+    private DateTime customFrom;
+    private DateTime customTo;
+    private DateTime teamDate;
+    private string teamKey = "";
+    private List<TeamOption> teams = new();
+    private List<StatusHistory.Segment> segments = new();
+    private List<StatusHistory.Segment> teamSegments = new();
+    private HashSet<DateTime> openDays = new();
+    private bool loading = true;
+    private bool exporting;
+    private string? error;
+    private System.Threading.Timer? timer;
+    private bool disposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var today = Clock.Now.Date;
+        customFrom = today.AddDays(-6);
+        customTo = today;
+        teamDate = today;
+
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            viewerId = UserManager.GetUserId(authState.User);
+            isAdmin = authState.User.IsInRole("Admin");
+            isManager = authState.User.IsInRole("Manager");
+            if (viewerId is null) return;
+
+            await using var db = await DbFactory.CreateDbContextAsync();
+            people = await StatusHistory.VisiblePeopleAsync(db, viewerId, isAdmin, isManager);
+            canSeeOthers = people.Any(p => p.Id != viewerId);
+            teams = BuildTeams();
+            teamKey = teams.FirstOrDefault()?.Key ?? "";
+
+            if (PersonQuery is not null && people.Any(p => p.Id == PersonQuery))
+            {
+                personId = PersonQuery;
+            }
+            else
+            {
+                personId = people.FirstOrDefault(p => p.Id == viewerId)?.Id ?? people.FirstOrDefault()?.Id;
+                // Managers and admins usually want the team at a glance.
+                if (canSeeOthers && PersonQuery is null) view = "team";
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Loading the status history page failed.");
+            error = "Couldn't load the status history. Please refresh the page.";
+        }
+
+        await LoadAsync();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender)
+        {
+            // Keeps today's bars moving.
+            timer = new System.Threading.Timer(_ => _ = InvokeAsync(RefreshAsync), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (disposed || loading) return;
+        var today = Clock.Now.Date;
+        var showsToday = view == "team" ? teamDate == today : Period().To > today;
+        if (!showsToday) return;
+        await LoadAsync(quiet: true);
+        StateHasChanged();
+    }
+
+    private List<TeamOption> BuildTeams()
+    {
+        var list = new List<TeamOption>();
+        if (isAdmin)
+        {
+            foreach (var m in people.Where(p => p.IsManager && p.IsActive).OrderBy(p => p.Name))
+            {
+                list.Add(new TeamOption("m:" + m.Id, $"{m.Name.Split(' ')[0]}'s team"));
+            }
+            list.Add(new TeamOption("managers", "Managers"));
+            list.Add(new TeamOption("none", "No team yet"));
+        }
+        else if (isManager)
+        {
+            list.Add(new TeamOption("mine", "My team"));
+        }
+        return list;
+    }
+
+    private List<StatusHistory.Person> TeamMembers()
+    {
+        var active = people.Where(p => p.IsActive);
+        IEnumerable<StatusHistory.Person> members = teamKey switch
+        {
+            "all" => active,
+            "managers" => active.Where(p => p.IsManager),
+            "none" => active.Where(p => !p.IsManager && string.IsNullOrEmpty(p.ManagerId)),
+            "mine" => active.Where(p => p.Id == viewerId || p.ManagerId == viewerId),
+            _ when teamKey.StartsWith("m:") => active.Where(p => p.Id == teamKey[2..] || p.ManagerId == teamKey[2..]),
+            _ => active
+        };
+        var managerFirst = teamKey.StartsWith("m:") ? teamKey[2..] : viewerId;
+        return members.OrderByDescending(p => p.Id == managerFirst).ThenBy(p => p.Name).ToList();
+    }
+
+    private (DateTime From, DateTime To, string Label) Period()
+    {
+        var today = Clock.Now.Date;
+        var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+        var firstOfMonth = new DateTime(today.Year, today.Month, 1);
+        var (from, to) = range switch
+        {
+            "today" => (today, today.AddDays(1)),
+            "lastweek" => (monday.AddDays(-7), monday),
+            "thismonth" => (firstOfMonth, today.AddDays(1)),
+            "lastmonth" => (firstOfMonth.AddMonths(-1), firstOfMonth),
+            "custom" => (customFrom <= customTo ? customFrom : customTo, (customFrom <= customTo ? customTo : customFrom).AddDays(1)),
+            _ => (monday, today.AddDays(1))
+        };
+        var last = to.AddDays(-1);
+        var label = from == last ? from.ToString("dddd, MMM d")
+            : from.Year == last.Year ? $"{from:MMM d} – {last:MMM d}" : $"{from:MMM d, yyyy} – {last:MMM d, yyyy}";
+        return (from, to, label);
+    }
+
+    private List<Day> Days()
+    {
+        var (from, to, _) = Period();
+        var days = new List<Day>();
+        for (var d = from; d < to; d = d.AddDays(1))
+        {
+            var next = d.AddDays(1);
+            var list = segments.Where(s => s.Start < next && s.End > d)
+                .Select(s => s with { Start = s.Start < d ? d : s.Start, End = s.End > next ? next : s.End })
+                .ToList();
+            var weekend = d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
+            if (list.Count > 0 || !weekend) days.Add(new Day(d, list));
+        }
+        return days;
+    }
+
+    /// <summary>The same hours for every day's bar, so the days line up.</summary>
+    private (DateTime Start, DateTime End) SharedWindow(List<Day> days)
+    {
+        var start = TimeSpan.FromHours(11);
+        var end = TimeSpan.FromHours(20);
+        foreach (var d in days.Where(d => d.Segments.Count > 0))
+        {
+            var w = StatusHistory.DayWindow(d.Date, d.Segments);
+            if (w.Start - d.Date < start) start = w.Start - d.Date;
+            if (w.End - d.Date > end) end = w.End - d.Date;
+        }
+        var anchor = days.FirstOrDefault()?.Date ?? Clock.Now.Date;
+        return (anchor + start, anchor + end);
+    }
+
+    private static TimeSpan Sum(List<(string Key, string Label, TimeSpan Total)> totals, params string[] keys) =>
+        totals.Where(t => keys.Contains(t.Key)).Aggregate(TimeSpan.Zero, (sum, t) => sum + t.Total);
+
+    private async Task LoadAsync(bool quiet = false)
+    {
+        if (!quiet) loading = true;
+        try
+        {
+            var now = Clock.Now;
+            await using var db = await DbFactory.CreateDbContextAsync();
+            if (view == "team")
+            {
+                var ids = TeamMembers().Select(p => p.Id).ToList();
+                teamSegments = await StatusHistory.GetAsync(db, ids, teamDate, teamDate.AddDays(1), now);
+            }
+            else if (IsAll || personId is not null)
+            {
+                var (from, to, _) = Period();
+                var ids = IsAll ? people.Select(p => p.Id).ToList() : new List<string> { personId! };
+                segments = await StatusHistory.GetAsync(db, ids, from, to, now);
+            }
+            error = null;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Loading status history failed.");
+            error = "Couldn't load the status history. Please try again.";
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task SetView(string value)
+    {
+        if (view == value) return;
+        view = value;
+        await LoadAsync();
+    }
+
+    private async Task SetRange(string value)
+    {
+        range = value;
+        openDays.Clear();
+        if (value == "today") openDays.Add(Clock.Now.Date);
+        await LoadAsync();
+    }
+
+    private async Task PickPerson(ChangeEventArgs e)
+    {
+        personId = e.Value?.ToString();
+        allPage = 1;
+        openDays.Clear();
+        await LoadAsync();
+    }
+
+    private async Task PickPersonId(string id)
+    {
+        personId = id;
+        view = "one";
+        openDays.Clear();
+        await LoadAsync();
+    }
+
+    private async Task PersonRowKey(KeyboardEventArgs e, string id)
+    {
+        if (e.Key is "Enter" or " ") await PickPersonId(id);
+    }
+
+    private async Task SetCustomFrom(ChangeEventArgs e)
+    {
+        if (DateTime.TryParse(e.Value?.ToString(), out var d)) { customFrom = d.Date; await LoadAsync(); }
+    }
+
+    private async Task SetCustomTo(ChangeEventArgs e)
+    {
+        if (DateTime.TryParse(e.Value?.ToString(), out var d)) { customTo = d.Date; await LoadAsync(); }
+    }
+
+    private async Task PickTeamKey(string key)
+    {
+        if (teamKey == key) return;
+        teamKey = key;
+        await LoadAsync();
+    }
+
+    private async Task SetTeamDate(ChangeEventArgs e)
+    {
+        if (DateTime.TryParse(e.Value?.ToString(), out var d)) await SetTeamDay(d.Date);
+    }
+
+    private Task MoveTeamDate(int days) => SetTeamDay(teamDate.AddDays(days));
+
+    private async Task SetTeamDay(DateTime day)
+    {
+        var today = Clock.Now.Date;
+        teamDate = day > today ? today : day;
+        await LoadAsync();
+    }
+
+    private async Task OpenPerson(string id)
+    {
+        personId = id;
+        view = "one";
+        range = teamDate == Clock.Now.Date ? "today" : "custom";
+        customFrom = customTo = teamDate;
+        openDays = new() { teamDate };
+        await LoadAsync();
+    }
+
+    private void ToggleDay(Day day)
+    {
+        if (day.Segments.Count == 0) return;
+        if (!openDays.Remove(day.Date)) openDays.Add(day.Date);
+    }
+
+    private void DayKey(KeyboardEventArgs e, Day day)
+    {
+        if (e.Key is "Enter" or " ") ToggleDay(day);
+    }
+
+    private async Task PersonKey(KeyboardEventArgs e, string id)
+    {
+        if (e.Key is "Enter" or " ") await OpenPerson(id);
+    }
+
+    private async Task ExportExcel()
+    {
+        if (exporting) return;
+        exporting = true;
+        try
+        {
+            var names = people.ToDictionary(p => p.Id, p => p.Name);
+            byte[] content;
+            string fileName;
+            if (view == "team")
+            {
+                var team = teams.FirstOrDefault(t => t.Key == teamKey)?.Label ?? "Team";
+                content = StatusExcelExport.Build(teamSegments, names, $"{team} · {teamDate:dddd, MMMM d, yyyy}");
+                fileName = $"Status history - {team} - {teamDate:yyyy-MM-dd}.xlsx";
+            }
+            else
+            {
+                var period = Period();
+                var name = IsAll ? "All employees" : people.FirstOrDefault(p => p.Id == personId)?.Name ?? "Employee";
+                content = StatusExcelExport.Build(segments, names, $"{name} · {period.Label}");
+                fileName = $"Status history - {name} - {period.From:yyyy-MM-dd} to {period.To.AddDays(-1):yyyy-MM-dd}.xlsx";
+            }
+
+            using var stream = new MemoryStream(content);
+            using var streamRef = new DotNetStreamReference(stream);
+            await JS.InvokeVoidAsync("f9sdms.downloadFile", fileName, streamRef);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Status history export failed.");
+            error = "Couldn't create the Excel file. Please try again.";
+        }
+        finally
+        {
+            exporting = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        timer?.Dispose();
+    }
+}

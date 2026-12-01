@@ -33,7 +33,7 @@
 
         @foreach (var group in Groups)
         {
-            @if (ManagerId is null)
+            @if (ManagerId is null && group.Members.Count > 0)
             {
                 <h3 class="tm-group">@group.Title <span class="ov-muted">· @group.Members.Count</span></h3>
             }
@@ -42,8 +42,11 @@
                 {
                     <button type="button" class="tm-card tm-state-@m.StateKey" @onclick="() => OpenDetail(m)">
                         <span class="tm-card-top">
-                            <span class="tm-person">@if (m.PhotoUrl is not null) { <img class="ov-avatar tm-avatar avatar-photo" src="@m.PhotoUrl" alt="" /> } else { <span class="ov-avatar tm-avatar">@m.Initials</span> }<strong>@m.Name</strong></span>
-                            <span class="tm-badge" title="@m.StateLabel"><i class="tm-dot"></i><span class="tm-badge-text">@m.StateLabel</span></span>
+                            @if (m.PhotoUrl is not null) { <img class="ov-avatar tm-avatar avatar-photo" src="@m.PhotoUrl" alt="" /> } else { <span class="ov-avatar tm-avatar">@m.Initials</span> }
+                            <span class="tm-person">
+                                <strong title="@m.Name">@m.Name</strong>
+                                <span class="tm-badge" title="@m.StateLabel"><i class="tm-dot"></i><span class="tm-badge-text">@m.StateLabel</span></span>
+                            </span>
                         </span>
                         <span class="tm-what">
                             @if (!string.IsNullOrEmpty(m.Context))
@@ -115,6 +118,40 @@
             }
             else
             {
+                @if (statusToday.Count > 0)
+                {
+                    <div class="sh-drawer">
+                        <div class="sh-drawer-head">
+                            <span class="tm-section-title">Today's statuses</span>
+                            <span class="ov-muted ov-small">since @statusToday[0].Start.ToString("h:mm tt")</span>
+                        </div>
+                        <StatusBar Segments="statusToday" WindowStart="statusWindow.Start" WindowEnd="statusWindow.End" Now="Clock.Now" ShowTicks="true" AriaLabel="@($"{selected.Name}'s statuses today")" />
+                        <StatusLegend Totals="StatusHistory.Totals(statusToday)" />
+                        <div class="sh-list">
+                            @foreach (var s in Enumerable.Reverse(statusToday).Take(showAllToday ? int.MaxValue : 8))
+                            {
+                                <div class="sh-list-row">
+                                    <span class="ov-muted">@s.Start.ToString("h:mm tt") – @(s.Ongoing ? "now" : s.End.ToString("h:mm tt"))</span>
+                                    <span class="sh-list-what">
+                                        <span class="sh-chip"><i class="sh-swatch sh-@s.Key"></i>@s.Label</span>
+                                        @if (!string.IsNullOrEmpty(s.Detail) || s.IsAutomatic)
+                                        {
+                                            <span class="ov-muted ov-small">@(s.IsAutomatic ? "Set automatically" : s.Detail)</span>
+                                        }
+                                    </span>
+                                    <span class="sh-list-len">@StatusHistory.Format(s.Length)</span>
+                                </div>
+                            }
+                            @if (!showAllToday && statusToday.Count > 8)
+                            {
+                                <button type="button" class="sh-more" @onclick="() => showAllToday = true">Show @(statusToday.Count - 8) earlier</button>
+                            }
+                        </div>
+                    </div>
+                }
+
+                else
+                {
                 <div>
                     <div class="tm-section-title">Today</div>
                     @if (detail.Timeline.Count == 0)
@@ -135,12 +172,15 @@
                         </div>
                     }
                 </div>
+                }
 
                 <div class="tm-stats">
                     <div><span>Today</span><strong>@Hm(detail.Today)</strong></div>
                     <div><span>This week</span><strong>@Hm(detail.Week)</strong></div>
                     <div><span>Open tasks</span><strong>@detail.Tasks.Count</strong></div>
                 </div>
+
+                <a href="/status-history?person=@selected.Id" class="sh-link">View status history →</a>
 
                 <div>
                     <div class="tm-section-title">Assigned tasks</div>
@@ -182,6 +222,12 @@
     /// <summary>The manager whose team to show, or null for everyone (admins).</summary>
     [Parameter] public string? ManagerId { get; set; }
 
+    /// <summary>
+    /// Everyone, in two groups: Managers and Employees (the Team status section). Without it,
+    /// everyone is grouped by team (the admins' Teams tab).
+    /// </summary>
+    [Parameter] public bool GroupByRole { get; set; }
+
     private sealed record Group(string Title, List<TeamMember> Members);
 
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(10);
@@ -192,6 +238,9 @@
     private HashSet<string> managerIds = new();
     private TeamMember? selected;
     private TeamMemberDetail? detail;
+    private List<StatusHistory.Segment> statusToday = new();
+    private (DateTime Start, DateTime End) statusWindow;
+    private bool showAllToday;
     private System.Threading.Timer? timer;
     private bool disposed;
 
@@ -200,6 +249,12 @@
     // Admins: managers first, then each manager's team, then employees with no team.
     private IEnumerable<Group> Groups => ManagerId is not null
         ? new[] { new Group("", members) }
+        : GroupByRole
+        ? new[]
+        {
+            new Group("Managers", members.Where(m => managerIds.Contains(m.Id)).ToList()),
+            new Group("Employees", members.Where(m => !managerIds.Contains(m.Id)).ToList())
+        }
         : members.GroupBy(m => managerIds.Contains(m.Id) ? ManagersKey : m.ManagerId)
             .OrderBy(g => g.Key == ManagersKey ? 0 : g.Key == "" ? 2 : 1)
             .ThenBy(g => managerNames.TryGetValue(g.Key, out var n) ? n : "")
@@ -234,6 +289,7 @@
             if (selected is not null)
             {
                 selected = members.FirstOrDefault(m => m.Id == selected.Id) ?? selected;
+                await LoadStatusTodayAsync(selected.Id);
             }
             StateHasChanged();
         }
@@ -274,6 +330,8 @@
     {
         selected = member;
         detail = null;
+        statusToday = new();
+        showAllToday = false;
         try
         {
             await using var db = await DbFactory.CreateDbContextAsync();
@@ -283,12 +341,30 @@
         {
             Logger.LogError(ex, "Loading team member details failed.");
         }
+        await LoadStatusTodayAsync(member.Id);
+    }
+
+    /// <summary>Today's statuses for the open drawer.</summary>
+    private async Task LoadStatusTodayAsync(string employeeId)
+    {
+        try
+        {
+            var now = Clock.Now;
+            await using var db = await DbFactory.CreateDbContextAsync();
+            statusToday = await StatusHistory.GetAsync(db, new[] { employeeId }, now.Date, now.Date.AddDays(1), now);
+            statusWindow = StatusHistory.DayWindow(now.Date, statusToday);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "Loading today's statuses failed.");
+        }
     }
 
     private void CloseDetail()
     {
         selected = null;
         detail = null;
+        statusToday = new();
     }
 
     public void Dispose()

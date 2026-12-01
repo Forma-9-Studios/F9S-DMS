@@ -21,6 +21,7 @@ namespace F9SDMS.Data
         public DbSet<Notification> Notifications => Set<Notification>();
         public DbSet<Ticket> Tickets => Set<Ticket>();
         public DbSet<TicketMessage> TicketMessages => Set<TicketMessage>();
+        public DbSet<StatusEntry> StatusEntries => Set<StatusEntry>();
 
         protected override void OnModelCreating(ModelBuilder builder)
         {
@@ -33,6 +34,8 @@ namespace F9SDMS.Data
 
             builder.Entity<ProjectAssignment>().HasIndex(a => a.EmployeeId);
             builder.Entity<ProjectTimeEntry>().HasIndex(t => new { t.EmployeeId, t.EndTime });
+            builder.Entity<StatusEntry>().HasIndex(e => new { e.EmployeeId, e.StartedAt });
+            builder.Entity<StatusEntry>().HasIndex(e => e.EndedAt);
 
             // Removing a sub-category never removes logged hours (the app only allows
             // removing ones without hours; the rest are archived).

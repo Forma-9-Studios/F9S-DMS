@@ -43,6 +43,7 @@ namespace F9SDMS.Services
                         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
                         var count = await StartLunchAsync(db, now);
                         _startedOn = today;
+                        await StatusLog.SyncAllAsync(db, now, automatic: true);
                         if (count > 0) _logger.LogInformation("Lunch break: set {Count} people to {Status}.", count, LunchStatus);
                     }
                     else if (now.TimeOfDay >= AttendanceRules.LunchEnd && _endedOn != today)
@@ -50,6 +51,7 @@ namespace F9SDMS.Services
                         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
                         var count = await EndLunchAsync(db);
                         _endedOn = today;
+                        await StatusLog.SyncAllAsync(db, now, automatic: true);
                         if (count > 0) _logger.LogInformation("Lunch over: set {Count} people back to {Status}.", count, AvailableStatus);
                     }
                 }

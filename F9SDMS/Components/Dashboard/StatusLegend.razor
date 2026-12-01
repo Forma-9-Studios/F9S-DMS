@@ -1,0 +1,20 @@
+﻿@using F9SDMS.Services
+
+<div class="sh-legend">
+    @foreach (var t in Totals)
+    {
+        <span class="sh-legend-item">
+            <i class="sh-swatch sh-@t.Key"></i>
+            <span>@t.Label</span>
+            @if (ShowTotals)
+            {
+                <strong>@StatusHistory.Format(t.Total)</strong>
+            }
+        </span>
+    }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<(string Key, string Label, TimeSpan Total)> Totals { get; set; } = Array.Empty<(string, string, TimeSpan)>();
+    [Parameter] public bool ShowTotals { get; set; } = true;
+}
