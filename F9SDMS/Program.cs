@@ -3,6 +3,7 @@ using F9SDMS.Components.Account;
 using F9SDMS.Data;
 using F9SDMS.Services;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -18,6 +19,19 @@ builder.Services.AddRazorComponents()
     .AddHubOptions(options => options.MaximumReceiveMessageSize = 1024 * 1024);
 
 builder.Services.AddCascadingAuthenticationState();
+
+// Keep the keys that protect sign-ins, forms and the live connection in the data folder, so a
+// restart or deploy doesn't sign everyone out or break open pages ("HTTP ERROR 400",
+// endless "Reconnecting"). Server: FileStorage:Root/keys (/var/www/f9sdms/data/keys);
+// local: App_Data/keys.
+var keyRoot = builder.Configuration["FileStorage:Root"];
+var keyFolder = Path.Combine(
+    string.IsNullOrWhiteSpace(keyRoot) ? Path.Combine(builder.Environment.ContentRootPath, "App_Data") : keyRoot,
+    "keys");
+Directory.CreateDirectory(keyFolder);
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(keyFolder))
+    .SetApplicationName("F9SDMS");
 builder.Services.AddScoped<IdentityUserAccessor>();
 builder.Services.AddScoped<IdentityRedirectManager>();
 builder.Services.AddScoped<AuthenticationStateProvider, IdentityRevalidatingAuthenticationStateProvider>();
