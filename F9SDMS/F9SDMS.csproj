@@ -21,4 +21,12 @@
     </PackageReference>
   </ItemGroup>
 
+  <!-- Never pack the publish output or local data (database backups, photos, keys) into a publish. -->
+  <ItemGroup>
+    <Content Remove="publish\**;App_Data\**" />
+    <None Remove="publish\**;App_Data\**" />
+    <Compile Remove="publish\**" />
+    <EmbeddedResource Remove="publish\**" />
+  </ItemGroup>
+
 </Project>

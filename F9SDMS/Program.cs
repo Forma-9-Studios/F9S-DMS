@@ -22,7 +22,7 @@ builder.Services.AddCascadingAuthenticationState();
 
 // Keep the keys that protect sign-ins, forms and the live connection in the data folder, so a
 // restart or deploy doesn't sign everyone out or break open pages ("HTTP ERROR 400",
-// endless "Reconnecting"). Server: FileStorage:Root/keys (/var/www/f9sdms/data/keys);
+// endless "Reconnecting"). Server: FileStorage:Root/keys (/var/www/f9sdms/data/App_Data/keys);
 // local: App_Data/keys.
 var keyRoot = builder.Configuration["FileStorage:Root"];
 var keyFolder = Path.Combine(
